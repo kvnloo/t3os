@@ -604,7 +604,12 @@ class SilentViewerTests(unittest.TestCase):
         viewer = self.start()
         conn = self.log_in(0)
         self.assertEqual(conn.recv(1), b"\x01")
-        conn.sendall(bytes(24) + b"\x02")  # the size and name of the screen, then a bell
+        name = b"box space 1"
+        conn.sendall(bytes(20) + struct.pack(">I", len(name)) + name + b"\x02")  # ServerInit, then a bell
+        conn.settimeout(1.0)
+        with conn.makefile("rb") as client:
+            # Advertises DesktopSize (-223) and ExtendedDesktopSize (-308) so Xvnc keeps it on xrandr.
+            self.assertEqual(client.read(12), struct.pack(">BBHii", 2, 0, 2, -223, -308))
         conn.settimeout(0.3)
         with self.assertRaises(TimeoutError):
             conn.recv(1)

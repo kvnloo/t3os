@@ -13,7 +13,9 @@ if [[ $_t3os_key =~ ^[a-zA-Z0-9-]{1,64}$ ]]; then
   # Older T3 servers can still pass the shared viewer's DISPLAY to agents.
   # Keep explicit displays such as SSH forwarding and xvfb-run.
   if [[ -n ${T3OS_DISPLAY:-} ]]; then
-    export DISPLAY="$T3OS_DISPLAY"
+    if [[ ${T3OS_SCREEN:-} != "$_t3os_key $T3OS_DISPLAY" ]]; then # unless removed on purpose, such as env -u DISPLAY
+      export DISPLAY="$T3OS_DISPLAY" T3OS_SCREEN="$_t3os_key $T3OS_DISPLAY"
+    fi
   elif [[ ${DISPLAY:-} == :99 ]]; then
     unset DISPLAY
   elif [[ -n ${T3OS_SCREEN:-} && ${DISPLAY:-} == "${T3OS_SCREEN#* }" &&
@@ -21,7 +23,7 @@ if [[ $_t3os_key =~ ^[a-zA-Z0-9-]{1,64}$ ]]; then
     unset DISPLAY # inherited from the outer agent, not set explicitly
   fi
   # Every account can write to /tmp. Trust a screen only in this user's own folder.
-  if [[ -z ${DISPLAY:-} && -O /tmp/t3os-spaces && ! -L /tmp/t3os-spaces &&
+  if [[ -z ${T3OS_DISPLAY:-} && -z ${DISPLAY:-} && -O /tmp/t3os-spaces && ! -L /tmp/t3os-spaces &&
     -r /tmp/t3os-spaces/by-key/$_t3os_key ]] &&
     read -r _t3os_display <"/tmp/t3os-spaces/by-key/$_t3os_key" &&
     [[ ${T3OS_SCREEN:-} != "$_t3os_key $_t3os_display" ]] && # removed on purpose, such as env -u DISPLAY

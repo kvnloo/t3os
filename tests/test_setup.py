@@ -579,3 +579,58 @@ class GitHubSetupTests(unittest.TestCase):
             result = subprocess.run(["bash", str(STICK / "github.sh"), "box"], env=env, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("--type signing", added.read_text())
+
+    def test_final_ssh_check_fails_when_authentication_is_denied(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp, "bin")
+            bin_dir.mkdir()
+            (bin_dir / "ssh").write_text(
+                "#!/usr/bin/env bash\n"
+                'cmd=${!#}\n'
+                'case "$cmd" in\n'
+                '  hostname) echo box ;;\n'
+                '  *known_hosts*) cat >/dev/null ;;\n'
+                '  *"gh api user"*)\n'
+                "    bash -c '\n"
+                '      gh() { echo octocat; }\n'
+                '      git() { :; }\n'
+                '      ssh() { echo "$FAKE_SSH_REPLY" >&2; return "$FAKE_SSH_CODE"; }\n'
+                "    '\"$cmd\" ;;\n"
+                '  *) exit 0 ;;\n'
+                'esac\n'
+            )
+            (bin_dir / "gh").write_text(
+                "#!/usr/bin/env bash\n"
+                'case "$1 $2" in\n'
+                '  "auth token") echo token ;;\n'
+                '  "api meta") echo "github.com ssh-ed25519 AAAA" ;;\n'
+                'esac\n'
+            )
+            (bin_dir / "ssh").chmod(0o755)
+            (bin_dir / "gh").chmod(0o755)
+            base_env = {
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "GIT_NAME": "Octo Cat",
+                "GIT_EMAIL": "octo@example.com",
+            }
+            denied = subprocess.run(
+                ["bash", str(STICK / "github.sh"), "box"],
+                env={**base_env, "FAKE_SSH_REPLY": "Permission denied (publickey).", "FAKE_SSH_CODE": "255"},
+                text=True, capture_output=True,
+            )
+            self.assertNotEqual(denied.returncode, 0)
+            self.assertIn("Permission denied (publickey).", denied.stderr)
+            self.assertNotIn("successfully authenticated", denied.stdout)
+
+            ok = subprocess.run(
+                ["bash", str(STICK / "github.sh"), "box"],
+                env={
+                    **base_env,
+                    "FAKE_SSH_REPLY": "Hi octocat! You've successfully authenticated, but GitHub does not provide shell access.",
+                    "FAKE_SSH_CODE": "1",
+                },
+                text=True, capture_output=True,
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            self.assertIn("successfully authenticated", ok.stdout)
+            self.assertIn("signing:", ok.stdout)

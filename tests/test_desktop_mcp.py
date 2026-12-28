@@ -345,5 +345,25 @@ class DesktopMcpTests(unittest.TestCase):
             server.serve()
         self.assertEqual(server.session.get("client"), "hermes-agent")
 
+    def test_session_key_supports_t3os_session_key_and_hermes_isolation(self):
+        with mock.patch.dict(os.environ, {"T3OS_SESSION_KEY": "sess_bad!123-ok"}, clear=True):
+            server = load_server()
+            self.assertEqual(server.session["key"], "sessbad123-ok")
+
+        with mock.patch.dict(os.environ, {
+            "T3OS_AGENT": "hermes",
+            "CLAUDE_CODE_SESSION_ID": "outer-claude",
+            "HERMES_SESSION_ID": "inner-hermes-1",
+        }, clear=True):
+            server = load_server()
+            self.assertEqual(server.session["key"], "inner-hermes-1")
+
+        with mock.patch.dict(os.environ, {
+            "T3OS_AGENT": "hermes",
+            "CLAUDE_CODE_SESSION_ID": "outer-claude",
+        }, clear=True):
+            server = load_server()
+            self.assertEqual(server.session["key"], "")
+
 if __name__ == "__main__":
     unittest.main()

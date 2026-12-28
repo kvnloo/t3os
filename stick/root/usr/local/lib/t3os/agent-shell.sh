@@ -7,8 +7,13 @@
 case ${T3OS_AGENT:-} in
   claude) _t3os_key=${CLAUDE_CODE_SESSION_ID:-} ;;
   codex) _t3os_key=${CODEX_THREAD_ID:-} ;;
-  *) _t3os_key=${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:-}} ;;
+  hermes) _t3os_key=${T3OS_SESSION_KEY:-${HERMES_SESSION_ID:-}} ;;
+  "") _t3os_key=${T3OS_SESSION_KEY:-${CLAUDE_CODE_SESSION_ID:-${CODEX_THREAD_ID:-${HERMES_SESSION_ID:-}}}} ;;
+  *) _t3os_key=${T3OS_SESSION_KEY:-} ;;
 esac
+if [[ -n ${T3OS_AGENT:-} && -z $_t3os_key && -n ${T3OS_SCREEN:-} && ${DISPLAY:-} == "${T3OS_SCREEN#* }" ]]; then
+  unset DISPLAY # nested agent with no screen of its own yet
+fi
 if [[ $_t3os_key =~ ^[a-zA-Z0-9-]{1,64}$ ]]; then
   # Older T3 servers can still pass the shared viewer's DISPLAY to agents.
   # Keep explicit displays such as SSH forwarding and xvfb-run.

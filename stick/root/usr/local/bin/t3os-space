@@ -45,7 +45,7 @@ from stat import S_ISDIR
 DIR = "/tmp/t3os-spaces"
 SOCK = f"{DIR}/ctl.sock"
 BY_KEY = f"{DIR}/by-key"
-AGENTS = {"claude", "codex"}  # never stopped by a sweep
+AGENTS = {"claude", "codex", "hermes"}  # never stopped by a sweep
 TMUX = "tmux: server"  # not stopped either, because all sessions of this user are in it
 MAIN_PORT = 5999  # the main screen, :99
 HOME = os.path.expanduser("~")
@@ -177,7 +177,12 @@ def on_display(n: int, key: str = "", kept: bool = False) -> dict[int, str]:
     An agent that the session's agent started has this DISPLAY too, but its own
     screen. So it and all it started are left out, except with `kept`."""
     want = (f"\0DISPLAY={display(n)}\0".encode(), f"\0DISPLAY={display(n)}.0\0".encode())
-    mark = (f"\0CLAUDE_CODE_SESSION_ID={key}\0".encode(), f"\0CODEX_THREAD_ID={key}\0".encode()) if key else ()
+    mark = (
+        f"\0CLAUDE_CODE_SESSION_ID={key}\0".encode(),
+        f"\0CODEX_THREAD_ID={key}\0".encode(),
+        f"\0T3OS_SESSION_KEY={key}\0".encode(),
+        f"\0HERMES_SESSION_ID={key}\0".encode(),
+    ) if key else ()
     envs: dict[int, bytes] = {}
     for pid in map(int, filter(str.isdigit, os.listdir("/proc"))):
         try:

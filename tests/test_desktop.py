@@ -559,6 +559,53 @@ class SweepTests(unittest.TestCase):
             self.assertEqual({roles[pid] for pid in space.on_display(n)}, {"app"})
 
 
+    def test_on_display_recognizes_hermes_boundary_and_t3os_session_key(self):
+        space = load_space()
+        n = 2100 + os.getpid()
+        key = f"hermes-{os.getpid()}"
+        disp = space.display(n)
+        script = (
+            "import os, subprocess, sys\n"
+            "print(sys.argv[1], os.getpid(), flush=True)\n"
+            "if sys.argv[1] == 'hermes':\n"
+            "    env = dict(os.environ, T3OS_SESSION_KEY=sys.argv[2])\n"
+            "    env.pop('DISPLAY', None)\n"
+            "    subprocess.run([sys.argv[3], '-c', sys.argv[5], 'loop', sys.argv[4], sys.argv[6], sys.argv[5]], env=env, check=True)\n"
+            "elif sys.argv[1] == 'loop':\n"
+            "    env = dict(os.environ, DISPLAY=sys.argv[2])\n"
+            "    subprocess.run([sys.argv[3], '-c', sys.argv[4], 'app'], env=env, check=True)\n"
+            "else:\n"
+            "    sys.stdin.read()\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            for nm in ("hermes", "loop", "app"):
+                os.symlink(sys.executable, Path(tmp, nm))
+            # 1) Hermes owning the space (no DISPLAY on hermes itself): loop + app found, hermes protected
+            proc = subprocess.Popen(
+                [Path(tmp, "hermes"), "-c", script, "hermes", key, str(Path(tmp, "loop")), disp, script, str(Path(tmp, "app"))],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                env={},
+            )
+            self.addCleanup(proc.communicate)
+            roles = {}
+            for _ in range(3):
+                r, pid = proc.stdout.readline().split()
+                roles[int(pid)] = r
+            found = {roles[pid] for pid in space.on_display(n, key=key)}
+            self.assertEqual(found, {"loop", "app"})
+
+            # 2) Nested Hermes started WITH outer DISPLAY is excluded by agent boundary unless kept=True
+            proc2 = subprocess.Popen(
+                [Path(tmp, "hermes"), "-c", "import os,sys; print(os.getpid(), flush=True); sys.stdin.read()"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                env={"DISPLAY": disp},
+            )
+            self.addCleanup(proc2.communicate)
+            hpid = int(proc2.stdout.readline())
+            self.assertNotIn(hpid, space.on_display(n))
+            self.assertIn(hpid, space.on_display(n, kept=True))
+
+
 @unittest.skipUnless(sys.platform == "linux" and sys.version_info >= (3, 10), "t3os-space runs only on the box")
 class SilentViewerTests(unittest.TestCase):
     """The viewer that keeps a screen at full speed, against a small VNC server."""

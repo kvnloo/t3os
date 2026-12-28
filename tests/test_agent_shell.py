@@ -115,3 +115,53 @@ class AgentShellTests(unittest.TestCase):
                     )
                     self.assertEqual(nested.strip(), ":102")
                     (by_key / "inner").unlink()
+
+    def test_generic_t3os_session_key_and_hermes_nesting(self):
+        with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as x1, socket.socket(socket.AF_UNIX) as x2:
+            base = Path(tmp)
+            hook = base / "agent-shell.sh"
+            hook.write_text((ROOT / HOOK[1:]).read_text().replace("/tmp/", tmp + "/"))
+            by_key = base / "t3os-spaces/by-key"
+            by_key.mkdir(parents=True)
+            (base / ".X11-unix").mkdir()
+            x1.bind(str(base / ".X11-unix/X101"))
+            x2.bind(str(base / ".X11-unix/X102"))
+            (by_key / "outer-claude").write_text(":101\n")
+            (by_key / "hermes-1").write_text(":102\n")
+
+            # Standalone Hermes using HERMES_SESSION_ID or T3OS_SESSION_KEY gets its display.
+            for env_extra in (
+                {"T3OS_AGENT": "hermes", "HERMES_SESSION_ID": "hermes-1"},
+                {"T3OS_AGENT": "hermes", "T3OS_SESSION_KEY": "hermes-1"},
+                {"T3OS_SESSION_KEY": "hermes-1"},
+            ):
+                out = subprocess.check_output(
+                    ["bash", "-c", "echo \"${DISPLAY-unset}\""],
+                    text=True, stdin=subprocess.DEVNULL,
+                    env={"PATH": "/usr/bin:/bin", "BASH_ENV": str(hook), "DISPLAY": ":99", **env_extra},
+                ).strip()
+                self.assertEqual(out, ":102")
+
+            # Nested Hermes inside Claude does not inherit Claude's display or session key.
+            nested_env = {
+                "PATH": "/usr/bin:/bin",
+                "BASH_ENV": str(hook),
+                "DISPLAY": ":101",
+                "T3OS_SCREEN": "outer-claude :101",
+                "CLAUDE_CODE_SESSION_ID": "outer-claude",
+                "T3OS_AGENT": "hermes",
+                "T3OS_SESSION_KEY": "hermes-1",
+            }
+            out = subprocess.check_output(
+                ["bash", "-c", "echo \"${DISPLAY-unset}\""],
+                text=True, stdin=subprocess.DEVNULL, env=nested_env,
+            ).strip()
+            self.assertEqual(out, ":102")
+
+            # Nested Hermes without its own key yet unsets inherited outer display.
+            nested_no_key = {k: v for k, v in nested_env.items() if k != "T3OS_SESSION_KEY"}
+            out2 = subprocess.check_output(
+                ["bash", "-c", "echo \"${DISPLAY-unset}\""],
+                text=True, stdin=subprocess.DEVNULL, env=nested_no_key,
+            ).strip()
+            self.assertEqual(out2, "unset")

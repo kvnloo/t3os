@@ -55,7 +55,29 @@ mouse_lock = threading.Lock()  # a click during a drag would release the button
 type_lock = threading.Lock()  # two texts at once would take each other's spare keys
 notices: list[str] = []  # told to the agent once, in the next tool result
 INTERPRETERS = re.compile(r"^(python\d*(\.\d+)*|node|nodejs|bun|deno|ruby\d*(\.\d+)*|perl|java)$", re.I)
-session = {"key": os.environ.get("CLAUDE_CODE_SESSION_ID", ""), "client": ""}  # Codex: set from each call
+def clean_key(raw: str) -> str:
+    return re.sub(r"[^A-Za-z0-9-]", "", str(raw))[:64]
+
+
+def initial_session_key() -> str:
+    agent = os.environ.get("T3OS_AGENT", "").strip().lower()
+    if agent == "claude":
+        raw = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    elif agent == "codex":
+        raw = os.environ.get("CODEX_THREAD_ID", "")
+    elif agent == "hermes":
+        raw = os.environ.get("T3OS_SESSION_KEY") or os.environ.get("HERMES_SESSION_ID") or ""
+    elif agent:
+        raw = os.environ.get("T3OS_SESSION_KEY", "")
+    else:
+        raw = (os.environ.get("T3OS_SESSION_KEY")
+               or os.environ.get("CLAUDE_CODE_SESSION_ID")
+               or os.environ.get("HERMES_SESSION_ID")
+               or "")
+    return clean_key(raw) if raw else ""
+
+
+session = {"key": initial_session_key(), "client": ""}  # Codex: set from each call
 
 
 class Image:
@@ -546,9 +568,10 @@ def content(result) -> list[dict]:
 def call(rid, params: dict) -> None:
     """Runs one tool call and sends its result. Tool errors go back to the
     agent as an error result, not a protocol error."""
-    key = (params.get("_meta") or {}).get("threadId")
+    meta = params.get("_meta") or {}
+    key = meta.get("threadId") or meta.get("sessionKey")
     if key and not session["key"]:
-        session["key"] = re.sub(r"[^A-Za-z0-9-]", "", str(key))[:64]
+        session["key"] = clean_key(key)
     try:
         fn = TOOLS[params["name"]][0]
         result = {"content": content(fn(**(params.get("arguments") or {})))}

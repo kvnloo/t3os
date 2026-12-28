@@ -210,6 +210,44 @@ systemctl() {
                     self.assertEqual(os.readlink(user / units[-1]), "/dev/null")
                 self.assertIn("notes", (root / "etc/codex/managed_config.toml").read_text())
 
+    def test_setup_writes_valid_toml_for_non_bmp_manifest_characters(self):
+        sbin = ROOT / "usr/local/sbin"
+        setup = (sbin / "t3os-desktop-setup").read_text(encoding="utf-8").replace("/etc/", "./etc/") \
+            .replace("/usr/local/lib/t3os/packages.sh", "./packages.sh")
+        mocks = (
+            "apt-get() { :; }\n"
+            "usermod() { :; }\n"
+            "glib-compile-schemas() { :; }\n"
+            "google-chrome-stable() { :; }\n"
+            "systemctl() { :; }\n"
+        )
+        manifest = "# Notes\n- Never touch prod 🚨\n- Astral char: 𠮷, DEL: \x7f, \"quotes\" \\ slashes\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for folder in ("etc/xdg/openbox", "etc/xdg/t3os", "etc/t3os"):
+                (root / folder).mkdir(parents=True)
+            (root / "etc/xdg/openbox/rc.xml").touch()
+            (root / "etc/t3os/AGENTS.md").write_text(manifest, encoding="utf-8")
+            shutil.copy(ROOT / "usr/local/lib/t3os/packages.sh", root)
+            (root / "setup").write_text(mocks + setup, encoding="utf-8")
+            result = subprocess.run(["bash", "./setup"], cwd=root, capture_output=True, text=True,
+                                    env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            raw = (root / "etc/codex/managed_config.toml").read_text(encoding="utf-8")
+            line = next(l for l in raw.splitlines() if l.startswith("developer_instructions = "))
+            self.assertNotRegex(line, r"\\u[dD][89a-fA-F][0-9a-fA-F]{2}")
+            self.assertNotIn("\x7f", raw)
+            self.assertIn("🚨", line)
+            self.assertEqual(json.loads(line.split(" = ", 1)[1]), manifest)
+            try:
+                import tomllib
+            except ImportError:
+                tomllib = None
+            if tomllib is not None:
+                parsed = tomllib.loads(raw)
+                self.assertEqual(parsed["developer_instructions"], manifest)
+                self.assertEqual(parsed["shell_environment_policy"]["set"]["T3OS_AGENT"], "codex")
+
     def test_setup_does_not_take_our_chrome_wrapper_for_chrome(self):
         setup = (ROOT / "usr/local/sbin/t3os-desktop-setup").read_text()
         self.assertNotRegex(setup, r"command -v google-chrome\b(?!-stable)")

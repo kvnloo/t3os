@@ -288,5 +288,62 @@ class DesktopMcpTests(unittest.TestCase):
                 server.daemon({"op": "list"})
 
 
+    @unittest.skipUnless(sys.platform == "linux", "needs /proc")
+    def test_space_label_uses_mcp_client_name_when_parent_is_interpreter(self):
+        server = load_server()
+        server.SHARED_DISPLAY = None
+        calls = []
+
+        def fake_daemon(msg):
+            calls.append(msg)
+            return {"n": 1, "display": ":101", "port": 5911}
+
+        server.session["client"] = "hermes-agent"
+        with mock.patch.object(server, "daemon", fake_daemon), \
+                mock.patch.object(server, "parent_comm", return_value="python3"), \
+                mock.patch.object(server, "folder", return_value="/home/user/proj"), \
+                mock.patch.dict(os.environ, {}, clear=True):
+            server.display()
+        self.assertEqual(calls[0]["label"], "Hermes-agent · proj")
+
+    @unittest.skipUnless(sys.platform == "linux", "needs /proc")
+    def test_space_label_keeps_native_binary_comm_and_honors_t3os_agent(self):
+        server = load_server()
+        server.SHARED_DISPLAY = None
+        calls = []
+
+        def fake_daemon(msg):
+            calls.append(msg)
+            return {"n": 1, "display": ":101", "port": 5911}
+
+        server.session["client"] = "claude-code"
+        with mock.patch.object(server, "daemon", fake_daemon), \
+                mock.patch.object(server, "parent_comm", return_value="claude"), \
+                mock.patch.object(server, "folder", return_value="/home/user/proj"), \
+                mock.patch.dict(os.environ, {}, clear=True):
+            server.display()
+        self.assertEqual(calls[0]["label"], "Claude · proj")
+
+        server.space.clear()
+        calls.clear()
+        with mock.patch.object(server, "daemon", fake_daemon), \
+                mock.patch.object(server, "parent_comm", return_value="python3"), \
+                mock.patch.object(server, "folder", return_value="/home/user/proj"), \
+                mock.patch.dict(os.environ, {"T3OS_AGENT": "hermes"}, clear=True):
+            server.display()
+        self.assertEqual(calls[0]["label"], "Hermes · proj")
+
+    def test_initialize_records_mcp_client_name(self):
+        server = load_server()
+        sent = []
+        with mock.patch.object(server, "send", sent.append), \
+                mock.patch.object(sys, "stdin", [
+                    json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                "params": {"protocolVersion": "2025-06-18",
+                                           "clientInfo": {"name": "hermes-agent", "version": "1.0"}}}) + "\n"
+                ]):
+            server.serve()
+        self.assertEqual(server.session.get("client"), "hermes-agent")
+
 if __name__ == "__main__":
     unittest.main()

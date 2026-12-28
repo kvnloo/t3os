@@ -54,7 +54,8 @@ lock = threading.Lock()  # tools can run in parallel; they share one space
 mouse_lock = threading.Lock()  # a click during a drag would release the button
 type_lock = threading.Lock()  # two texts at once would take each other's spare keys
 notices: list[str] = []  # told to the agent once, in the next tool result
-session = {"key": os.environ.get("CLAUDE_CODE_SESSION_ID", "")}  # Codex: set from each call
+INTERPRETERS = re.compile(r"^(python\d*(\.\d+)*|node|nodejs|bun|deno|ruby\d*(\.\d+)*|perl|java)$", re.I)
+session = {"key": os.environ.get("CLAUDE_CODE_SESSION_ID", ""), "client": ""}  # Codex: set from each call
 
 
 class Image:
@@ -148,6 +149,40 @@ def folder() -> str:
         return path if os.path.isdir(path) else "/"
 
 
+def parent_comm() -> str:
+    try:
+        with open(f"/proc/{os.getppid()}/comm") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def parent_script() -> str:
+    try:
+        with open(f"/proc/{os.getppid()}/cmdline", "rb") as f:
+            argv = [a.decode("utf-8", errors="replace") for a in f.read().split(b"\0") if a]
+    except OSError:
+        return ""
+    for i, arg in enumerate(argv[1:], start=1):
+        if arg == "-m" and i + 1 < len(argv):
+            return argv[i + 1].split(".")[0]
+        if not arg.startswith("-"):
+            return os.path.basename(arg)
+    return ""
+
+
+def agent_name() -> str:
+    explicit = os.environ.get("T3OS_AGENT", "").strip()
+    if explicit:
+        return explicit
+    comm = parent_comm()
+    if comm and not INTERPRETERS.match(comm):
+        return comm
+    if session.get("client"):
+        return session["client"]
+    return parent_script() or comm or "agent"
+
+
 def display() -> str:
     """This session's display. Creates its space on first use."""
     if SHARED_DISPLAY:
@@ -159,10 +194,10 @@ def display() -> str:
             # connection deletes what is left of it; make a new one.
             drop()
         if "display" not in space:
-            with open(f"/proc/{os.getppid()}/comm") as f:
-                agent = f.read().strip()
+            agent = agent_name()
+            label_agent = agent[:1].upper() + agent[1:] if agent else "Agent"
             space.update(daemon({"op": "create", "key": session["key"],
-                                 "label": f"{agent.capitalize()} · {os.path.basename(folder()) or '/'}"}))
+                                 "label": f"{label_agent} · {os.path.basename(folder()) or '/'}"}))
             if old:
                 notices.append(f"Your old screen is gone. You now have a new empty screen, "
                                f"DISPLAY={space['display']}. Start your apps again on "
@@ -537,6 +572,9 @@ def serve() -> None:
             threading.Thread(target=call, args=(rid, params), daemon=True).start()
             continue
         if method == "initialize":
+            client = (params.get("clientInfo") or {}).get("name")
+            if isinstance(client, str) and client.strip():
+                session["client"] = client.strip()[:64]
             result = {"protocolVersion": params.get("protocolVersion", "2025-06-18"),
                       "capabilities": {"tools": {}}, "serverInfo": {"name": "desktop", "version": "1"},
                       "instructions": SHARED.format(d=SHARED_DISPLAY) if SHARED_DISPLAY else SCREENS}

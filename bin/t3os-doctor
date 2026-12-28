@@ -365,8 +365,14 @@ def boot_time_sync(box: Box) -> Result:
 @check("boot", "tailscale")
 def boot_tailscale(box: Box) -> Result:
     # The macOS app binary crashes when started through a symlink, so resolve it.
-    cli = os.path.realpath(box.which("tailscale") or "/Applications/Tailscale.app/Contents/MacOS/Tailscale")
-    rc, out, err = run([cli, "status", "--json"], env=box.env)
+    cli = box.which("tailscale")
+    if not cli and not box.linux:
+        app = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+        if os.path.isfile(app):
+            cli = app
+    if not cli:
+        return FAIL, "tailscale not installed"
+    rc, out, err = run([os.path.realpath(cli), "status", "--json"], env=box.env)
     try:
         status = json.loads(out)
     except ValueError:

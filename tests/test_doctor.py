@@ -27,6 +27,49 @@ class TimeTests(unittest.TestCase):
                 run.assert_called_once_with(["timedatectl", "show", "-p", "NTPSynchronized", "--value"], timeout=3)
 
 
+class TailscaleTests(unittest.TestCase):
+    def _box(self, linux: bool, path: str = "") -> doctor.Box:
+        box = object.__new__(doctor.Box)
+        box.linux = linux
+        box.path = path
+        box.env = {"PATH": path} if path else {}
+        return box
+
+    def test_missing_tailscale_on_linux_does_not_probe_macos_app(self):
+        missing = (None, "", "[Errno 2] No such file or directory: \x27/Applications/Tailscale.app/Contents/MacOS/Tailscale\x27")
+        with mock.patch.object(doctor, "run", return_value=missing) as run:
+            self.assertEqual(doctor.boot_tailscale(self._box(linux=True)), (doctor.FAIL, "tailscale not installed"))
+            run.assert_not_called()
+
+    def test_missing_tailscale_on_macos_uses_app_bundle_only_when_present(self):
+        app = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+        missing = (None, "", f"[Errno 2] No such file or directory: {app!r}")
+        with mock.patch.object(doctor.os.path, "isfile", return_value=False), \
+                mock.patch.object(doctor, "run", return_value=missing) as run:
+            self.assertEqual(doctor.boot_tailscale(self._box(linux=False)), (doctor.FAIL, "tailscale not installed"))
+            run.assert_not_called()
+
+        reply = json.dumps({"BackendState": "Running", "Self": {"DNSName": "box.your-tailnet.ts.net."}})
+        with mock.patch.object(doctor.os.path, "isfile", side_effect=lambda p: p == app), \
+                mock.patch.object(doctor, "run", return_value=(0, reply, "")) as run:
+            self.assertEqual(doctor.boot_tailscale(self._box(linux=False)), (doctor.OK, "box.your-tailnet.ts.net"))
+            run.assert_called_once_with([os.path.realpath(app), "status", "--json"], env={})
+
+    def test_tailscale_on_path_resolves_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            real = base / "tailscale-real"
+            real.write_text("#!/bin/sh\n")
+            real.chmod(0o755)
+            link = base / "tailscale"
+            link.symlink_to(real)
+            reply = json.dumps({"BackendState": "Running", "Self": {"DNSName": "host.your-tailnet.ts.net."}})
+            with mock.patch.object(doctor, "run", return_value=(0, reply, "")) as run:
+                self.assertEqual(doctor.boot_tailscale(self._box(linux=True, path=tmp)),
+                                 (doctor.OK, "host.your-tailnet.ts.net"))
+                run.assert_called_once_with([os.path.realpath(str(link)), "status", "--json"], env={"PATH": tmp})
+
+
 class LidTests(unittest.TestCase):
     def test_a_lid_setting_with_a_hyphen_is_named(self):
         box = object.__new__(doctor.Box)

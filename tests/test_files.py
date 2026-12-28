@@ -50,6 +50,70 @@ class FileTests(unittest.TestCase):
                         any(line.startswith(Path(u).name + ":") for u in units)]
                 self.assertEqual(ours, [])
 
+    @unittest.skipUnless(shutil.which("apt-config"), "needs apt")
+    def test_apt_sets_the_dpkg_lock_timeout(self):
+        """Concurrent apt-get installs wait for the dpkg lock instead of failing immediately."""
+        with tempfile.NamedTemporaryFile("w", suffix=".conf") as conf:
+            conf.write(f'Dir::Etc::main "/dev/null";\nDir::Etc::parts "{ROOT}/etc/apt/apt.conf.d";\n')
+            conf.flush()
+            result = subprocess.run(
+                ["apt-config", "dump", "DPkg::Lock::Timeout"],
+                env={"PATH": "/usr/bin:/bin", "APT_CONFIG": conf.name},
+                capture_output=True, text=True, check=True,
+            )
+        self.assertEqual(result.stderr, "")
+        self.assertIn('DPkg::Lock::Timeout "600";', result.stdout.splitlines())
+
+    @unittest.skipUnless(shutil.which("apt-get"), "needs apt")
+    def test_apt_get_waits_for_the_dpkg_lock(self):
+        """A second apt-get install waits while another process holds the dpkg frontend lock."""
+        import fcntl
+        import select
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            for sub in ("dpkg/updates", "dpkg/info", "lists/partial", "cache/archives/partial", "sources.list.d", "preferences.d"):
+                (state / sub).mkdir(parents=True)
+            (state / "dpkg/status").write_text("")
+            (state / "sources.list").write_text("")
+            conf = state / "apt.conf"
+            conf.write_text(
+                f'Dir::State "{state}";\n'
+                f'Dir::State::status "{state}/dpkg/status";\n'
+                f'Dir::State::lists "{state}/lists";\n'
+                f'Dir::Cache "{state}/cache";\n'
+                f'Dir::Cache::archives "{state}/cache/archives";\n'
+                'Dir::Etc::main "/dev/null";\n'
+                f'Dir::Etc::sourcelist "{state}/sources.list";\n'
+                f'Dir::Etc::sourceparts "{state}/sources.list.d";\n'
+                f'Dir::Etc::preferencesparts "{state}/preferences.d";\n'
+                f'Dir::Etc::parts "{ROOT}/etc/apt/apt.conf.d";\n'
+            )
+            lock_path = state / "dpkg/lock-frontend"
+            lock_path.touch()
+            with open(lock_path, "r+") as lock:
+                fcntl.lockf(lock, fcntl.LOCK_EX)
+                proc = subprocess.Popen(
+                    ["apt-get", "install", "-y"],
+                    env={"PATH": "/usr/bin:/bin", "APT_CONFIG": str(conf), "LC_ALL": "C"},
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                )
+                try:
+                    ready, _, _ = select.select([proc.stdout], [], [], 10)
+                    line = proc.stdout.readline() if ready else ""
+                    waiting = proc.poll() is None
+                finally:
+                    fcntl.lockf(lock, fcntl.LOCK_UN)
+            try:
+                out, err = proc.communicate(timeout=15)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate()
+                raise
+            self.assertIn("Waiting for cache lock", line, err)
+            self.assertTrue(waiting, err)
+            self.assertEqual(proc.returncode, 0, out + err)
+
     def test_programs_are_executable_in_git(self):
         """late.sh sets the modes at the install, but an update takes them from Git (UPDATING.md)."""
         for folder in ("usr/local/bin", "usr/local/sbin", "etc/networkd-dispatcher/routable.d", "etc/update-motd.d"):

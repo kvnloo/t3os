@@ -1,0 +1,2 @@
+// Wait for the dpkg lock instead of failing when two agents install packages at once.
+DPkg::Lock::Timeout "600";

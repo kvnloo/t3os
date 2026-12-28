@@ -610,9 +610,9 @@ class SilentViewerTests(unittest.TestCase):
         with conn.makefile("rb") as client:
             # Advertises DesktopSize (-223) and ExtendedDesktopSize (-308) so Xvnc keeps it on xrandr.
             self.assertEqual(client.read(12), struct.pack(">BBHii", 2, 0, 2, -223, -308))
-        conn.settimeout(0.3)
-        with self.assertRaises(TimeoutError):
-            conn.recv(1)
+            conn.settimeout(0.3)
+            with self.assertRaises(TimeoutError):
+                client.read(1)
         conn.close()
         viewer.join(10)
         self.assertFalse(viewer.is_alive())
